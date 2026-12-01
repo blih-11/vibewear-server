@@ -1,6 +1,8 @@
 import express from 'express';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
+import ShippingSettings from '../models/ShippingSettings.js';
+import { defaultSettings } from './shipping.js';
 import { requireAdmin } from '../middleware/adminAuth.js';
 import { requireOwnUid } from '../middleware/verifyFirebaseToken.js';
 
@@ -16,11 +18,8 @@ function generateOrderNumber() {
   return `VW-${code}`;
 }
 
-// Shipping matches the calculation in Checkout.jsx exactly — kept in sync
-// manually since there's no shared package between frontend/backend. If you
-// ever change the rate/threshold on the frontend, update it here too.
-const SHIPPING_RATE_PER_KG = 5;
-const FREE_SHIPPING_THRESHOLD = 200;
+// Shipping comes from the admin's Shipping tab (ShippingSettings). The server
+// works the price out itself, so the browser can never set its own shipping fee.
 const DEFAULT_ITEM_WEIGHT_KG = 0.3;
 
 // Re-derives subtotal/shipping/total (and each item's price) from the real
@@ -29,7 +28,7 @@ const DEFAULT_ITEM_WEIGHT_KG = 0.3;
 // someone pay a fraction of the real cart value — the Paystack verify step
 // only checks the paid amount against this order's stored total, so if the
 // total itself were forged, a forged payment would "match" it perfectly.
-async function priceOrderItems(rawItems) {
+async function priceOrderItems(rawItems, chosenMaxKg) {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new Error('Your cart is empty.');
   }
@@ -65,9 +64,19 @@ async function priceOrderItems(rawItems) {
     };
   });
 
-  const shipping = subtotal >= FREE_SHIPPING_THRESHOLD
+  // Shipping: the cart's weight picks a weight range; the shopper may pick a
+  // bigger range at checkout, but never a smaller one than their cart needs.
+  const stored = await ShippingSettings.findOne({ key: 'main' }).lean();
+  const config = stored?.tiers?.length ? stored : defaultSettings();
+  const tiers = [...config.tiers].sort((a, b) => a.maxKg - b.maxKg);
+  const autoTier = tiers.find(t => t.maxKg >= totalWeightKg) || tiers[tiers.length - 1];
+  const picked = tiers.find(t => t.maxKg === Number(chosenMaxKg));
+  const tier = picked && picked.maxKg >= autoTier.maxKg ? picked : autoTier;
+
+  const threshold = Number(config.freeShippingThreshold) || 0;
+  const shipping = threshold > 0 && subtotal >= threshold
     ? 0
-    : Math.round(totalWeightKg * SHIPPING_RATE_PER_KG * 100) / 100;
+    : Math.round(Number(tier.price) * 100) / 100;
 
   return { items, subtotal, shipping, total: subtotal + shipping };
 }
@@ -75,7 +84,7 @@ async function priceOrderItems(rawItems) {
 // ── POST /api/orders — create a new order (public) ─────────────────────────────
 router.post('/', async (req, res) => {
   try {
-    const { items, subtotal, shipping, total } = await priceOrderItems(req.body.items);
+    const { items, subtotal, shipping, total } = await priceOrderItems(req.body.items, req.body.shippingMaxKg);
 
     let orderNumber = generateOrderNumber();
     let order;
