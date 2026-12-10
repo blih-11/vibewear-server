@@ -16,6 +16,7 @@ import appointmentRoutes from './routes/appointments.js';
 import paymentRoutes from './routes/payments.js';
 import fitRoutes from './routes/fits.js';
 import shippingRoutes from './routes/shipping.js';
+import lookRoutes from './routes/looks.js';
 import { requireAdmin } from './middleware/adminAuth.js';
 import Activity from './models/Activity.js';
 
@@ -61,6 +62,12 @@ app.use('/api/fits', (req, res, next) => {
   if (req.method === 'GET') return next();
   requireAdmin(req, res, next);
 }, fitRoutes);
+
+// "Shop the Look" (a photo + the products in it) — public read, admin-only writes
+app.use('/api/looks', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  requireAdmin(req, res, next);
+}, lookRoutes);
 
 // Shipping prices by weight range — public read (checkout), admin-only writes
 app.use('/api/shipping', (req, res, next) => {
