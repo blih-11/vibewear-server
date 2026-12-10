@@ -86,15 +86,20 @@ router.post('/', async (req, res) => {
   try {
     const { items, subtotal, shipping, total } = await priceOrderItems(req.body.items, req.body.shippingMaxKg);
 
+    // Only these fields are accepted from the browser. Never spread req.body here:
+    // that would let a shopper set status, txRef or transactionId themselves.
+    const { uid, email, channel, customer } = req.body;
+
     let orderNumber = generateOrderNumber();
     let order;
     // retry a couple times on the rare chance of a collision
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         order = await new Order({
-          ...req.body,
-          items, subtotal, shipping, total, // server-computed values win, always (all in GHS)
+          uid, email, channel, customer,
+          items, subtotal, shipping, total, // server-computed (all in GHS)
           orderNumber,
+          status: 'pending', // only payment verification or an admin can change this
         }).save();
         break;
       } catch (err) {

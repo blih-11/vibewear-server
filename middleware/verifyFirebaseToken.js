@@ -50,7 +50,9 @@ export async function requireOwnUid(req, res, next) {
     if (!token) return res.status(401).json({ success: false, message: 'Sign-in required.' });
 
     const decoded = await verifyIdToken(token);
-    if (decoded.uid !== req.params.uid) {
+    // A raw Firebase ID token carries the user's uid in `sub`. (`uid` only exists
+    // on tokens decoded by the firebase-admin SDK, which we don't use.)
+    if (decoded.sub !== req.params.uid) {
       return res.status(403).json({ success: false, message: 'Not authorized to view this data.' });
     }
     req.firebaseUser = decoded;

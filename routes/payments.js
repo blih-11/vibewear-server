@@ -25,6 +25,13 @@ router.post('/verify', async (req, res) => {
     const order = await Order.findById(orderId);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
 
+    // The store opens Paystack with ref = orderNumber, so a payment only counts
+    // for the order it was made for. Without this, one successful reference could
+    // be replayed against any other order with the same total.
+    if (reference !== order.orderNumber) {
+      return res.status(400).json({ success: false, message: 'Payment reference does not match this order.' });
+    }
+
     // Idempotent: if this order was already confirmed (e.g. the success page
     // reloaded, or the callback fired twice), just return success again
     // rather than re-verifying or erroring.
