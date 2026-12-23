@@ -3,6 +3,7 @@ import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import ShippingSettings from '../models/ShippingSettings.js';
 import { defaultSettings } from './shipping.js';
+import { getSizes } from '../lib/sizes.js';
 import { requireAdmin } from '../middleware/adminAuth.js';
 import { requireOwnUid } from '../middleware/verifyFirebaseToken.js';
 
@@ -50,6 +51,11 @@ async function priceOrderItems(rawItems, chosenMaxKg) {
     const price = product.price; // authoritative — never trust the client's price
     const weight = Number(product.weight) > 0 ? Number(product.weight) : DEFAULT_ITEM_WEIGHT_KG;
 
+    const sizes = getSizes(product);
+    if (sizes.length && !sizes.includes(raw.size)) {
+      throw new Error(`Please remove "${product.name}" from your cart and add it again with an available size.`);
+    }
+
     subtotal += price * quantity;
     totalWeightKg += weight * quantity;
 
@@ -58,7 +64,7 @@ async function priceOrderItems(rawItems, chosenMaxKg) {
       name: product.name,
       image: product.image,
       price,
-      size: raw.size || '',
+      size: sizes.length ? raw.size : '',
       color: raw.color || '',
       quantity,
     };

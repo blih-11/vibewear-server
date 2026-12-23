@@ -136,6 +136,31 @@ router.put('/:id', upload.array('images', 10), async (req, res) => {
   }
 });
 
+// ── PATCH studio settings (Admin > Studio) ───────────────────────────────────
+// Small dedicated endpoint so toggling a product in/out of Build Your Fit never has to resend the whole product.
+router.patch('/:id/studio', async (req, res) => {
+  try {
+    const { enabled, template } = req.body || {};
+    const set = {};
+    if (enabled !== undefined) {
+      if (enabled !== null && typeof enabled !== 'boolean') return res.status(400).json({ success: false, message: 'enabled must be true, false or null' });
+      set['studio.enabled'] = enabled;
+    }
+    if (template !== undefined) {
+      if (template !== null && !(typeof template === 'string' && /^[a-z0-9-]{1,30}$/.test(template))) {
+        return res.status(400).json({ success: false, message: 'Invalid template id' });
+      }
+      set['studio.template'] = template;
+    }
+    if (Object.keys(set).length === 0) return res.status(400).json({ success: false, message: 'Nothing to update' });
+    const product = await Product.findByIdAndUpdate(req.params.id, { $set: set }, { new: true });
+    if (!product) return res.status(404).json({ success: false, message: 'Product not found' });
+    res.json({ success: true, product });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
 // ── DELETE product ───────────────────────────────────────────────────────────
 router.delete('/:id', async (req, res) => {
   try {

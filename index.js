@@ -1,6 +1,7 @@
 import './env.js'; // MUST stay the very first import — see env.js for why
 import express from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import mongoose from 'mongoose';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -38,6 +39,7 @@ const allowedOrigins = [
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 app.use(cors({ origin: allowedOrigins }));
+app.use(compression()); // gzip JSON — product lists shrink ~5-10x
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 app.use(express.json());
