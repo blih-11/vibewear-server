@@ -6,6 +6,7 @@ import { defaultSettings } from './shipping.js';
 import { getSizes } from '../lib/sizes.js';
 import { requireAdmin } from '../middleware/adminAuth.js';
 import { requireOwnUid } from '../middleware/verifyFirebaseToken.js';
+import { reserveStock, giveBackStock, reserveFromItems } from '../utils/stockLimits.js';
 
 const router = express.Router();
 
@@ -69,6 +70,18 @@ async function priceOrderItems(rawItems, chosenMaxKg) {
       quantity,
     };
   });
+
+  // Sold-out products can't be ordered. Units are only taken off the shelf later,
+  // when the order is confirmed (see PUT /api/orders/:id and payments.js).
+  const perProduct = new Map();
+  for (const it of items) perProduct.set(it.productId, (perProduct.get(it.productId) || 0) + it.quantity);
+  for (const [id, qty] of perProduct) {
+    const p = productMap.get(id);
+    const stock = p.stockQty ?? 1; // blank "Units available" means 1
+    if (p.inStock === false || stock <= 0) throw new Error(`"${p.name}" is sold out.`);
+    const max = Math.min(stock, p.maxPerOrder ?? stock);
+    if (qty > max) throw new Error(`You can only order ${max} of "${p.name}".`);
+  }
 
   // Shipping: the cart's weight picks a weight range; the shopper may pick a
   // bigger range at checkout, but never a smaller one than their cart needs.
@@ -149,8 +162,21 @@ router.put('/:id', requireAdmin, async (req, res) => {
     if (!['pending', 'completed', 'cancelled'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid status' });
     }
-    const order = await Order.findByIdAndUpdate(req.params.id, { status }, { new: true });
+    const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    // Limited quantity: units come off the shelf only when the order is CONFIRMED (completed).
+    // Moving a confirmed order back to pending or cancelled puts them back.
+    if (status === 'completed' && !order.stockHeld) {
+      try { await reserveStock(reserveFromItems(order.items)); }
+      catch (e) { return res.status(409).json({ success: false, message: 'Cannot confirm: ' + e.message }); }
+      order.stockHeld = true;
+    } else if (status !== 'completed' && order.stockHeld) {
+      await giveBackStock(reserveFromItems(order.items));
+      order.stockHeld = false;
+    }
+    order.status = status;
+    await order.save();
     res.json({ success: true, order });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });

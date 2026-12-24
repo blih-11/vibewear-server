@@ -34,6 +34,7 @@ const orderSchema = new mongoose.Schema({
   txRef:         { type: String },
   transactionId: { type: String },
   status:        { type: String, enum: ['pending', 'completed', 'cancelled'], default: 'pending' },
+  stockHeld:     { type: Boolean, default: false }, // limited-quantity units were taken off the shelf when this order was confirmed
 }, { timestamps: true });
 
 export default mongoose.model('Order', orderSchema);

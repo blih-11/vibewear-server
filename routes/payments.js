@@ -1,5 +1,6 @@
 import express from 'express';
 import Order from '../models/Order.js';
+import { reserveStock, reserveFromItems } from '../utils/stockLimits.js';
 
 const router = express.Router();
 
@@ -60,6 +61,13 @@ router.post('/verify', async (req, res) => {
     }
     if (tx.amount !== expectedAmount) {
       return res.status(400).json({ success: false, message: 'Payment amount does not match the order total.' });
+    }
+
+    // Paid = confirmed: take limited-quantity units off the shelf. The money is already taken,
+    // so if the last unit just went elsewhere we still complete the order and only log it.
+    if (!order.stockHeld) {
+      try { await reserveStock(reserveFromItems(order.items)); order.stockHeld = true; }
+      catch (e) { console.warn(`⚠️ Order ${order.orderNumber} paid but stock short: ${e.message}`); }
     }
 
     order.status = 'completed';

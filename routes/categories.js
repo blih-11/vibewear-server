@@ -1,7 +1,11 @@
 import express from 'express';
 import Category from '../models/Category.js';
+import { requireAdmin } from '../middleware/adminAuth.js';
 
 const router = express.Router();
+
+// Recreated by seedDefaultCategories() at startup unless a record with the slug still exists.
+const DEFAULT_SLUGS = ['tees', 'shirts', 'hoodies', 'bottoms', 'accessories', 'fullfit', 'new-arrivals', 'sales', 'top-products', 'curated-for-you'];
 
 function slugify(name) {
   return name
@@ -15,7 +19,7 @@ function slugify(name) {
 router.get('/', async (req, res) => {
   try {
     const { type } = req.query;
-    const filter = type ? { type } : {};
+    const filter = { hidden: { $ne: true }, ...(type ? { type } : {}) };
     const categories = await Category.find(filter).sort({ type: 1, name: 1 });
     res.json({ success: true, categories });
   } catch (err) {
@@ -24,7 +28,7 @@ router.get('/', async (req, res) => {
 });
 
 // ── POST create a new category or section ────────────────────────────────────
-router.post('/', async (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
   try {
     const { name, type } = req.body;
     if (!name?.trim()) return res.status(400).json({ success: false, message: 'Name is required' });
@@ -32,6 +36,14 @@ router.post('/', async (req, res) => {
     const resolvedType = type === 'section' ? 'section' : 'category';
     let slug = slugify(name);
     if (!slug) return res.status(400).json({ success: false, message: 'Invalid name' });
+
+    // Adding a deleted built-in again brings it back under the same slug
+    const restored = await Category.findOneAndUpdate(
+      { slug, hidden: true },
+      { name: name.trim(), type: resolvedType, hidden: false },
+      { new: true }
+    );
+    if (restored) return res.status(201).json({ success: true, category: restored });
 
     // Ensure slug uniqueness — append -2, -3, etc. on collision
     let candidate = slug;
@@ -48,10 +60,16 @@ router.post('/', async (req, res) => {
 });
 
 // ── DELETE a category or section ──────────────────────────────────────────────
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
-    const category = await Category.findByIdAndDelete(req.params.id);
+    const category = await Category.findById(req.params.id);
     if (!category) return res.status(404).json({ success: false, message: 'Category not found' });
+    if (DEFAULT_SLUGS.includes(category.slug)) {
+      category.hidden = true;
+      await category.save();
+    } else {
+      await category.deleteOne();
+    }
     res.json({ success: true, message: 'Category deleted' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -73,6 +91,7 @@ export async function seedDefaultCategories() {
     { name: 'New Arrivals',      slug: 'new-arrivals',        type: 'section' },
     { name: 'Sales',             slug: 'sales',                type: 'section' },
     { name: 'Top Products',      slug: 'top-products',        type: 'section' },
+    { name: 'Curated For You',   slug: 'curated-for-you',     type: 'section' },
   ];
 
   let seeded = 0;
@@ -81,6 +100,10 @@ export async function seedDefaultCategories() {
     if (!exists) { await Category.create(def); seeded++; }
   }
   if (seeded > 0) console.log(`🌱 Seeded ${seeded} new default categories/sections`);
+
+  // The homepage relies on this one, so make sure it is a visible section even if
+  // it was added by hand earlier (e.g. as a category).
+  await Category.updateOne({ slug: 'curated-for-you' }, { type: 'section', hidden: false });
 
   // Retired sections — "Latest" and "Featured Editorial" no longer exist on the
   // homepage (Latest was replaced by "Sales"; Featured Editorial was removed
