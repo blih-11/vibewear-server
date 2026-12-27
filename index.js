@@ -20,6 +20,7 @@ import shippingRoutes from './routes/shipping.js';
 import lookRoutes from './routes/looks.js';
 import { requireAdmin } from './middleware/adminAuth.js';
 import Activity from './models/Activity.js';
+import { startUnpaidOrderChecks } from './utils/unpaidOrders.js';
 
 const app = express();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,8 @@ app.use(cors({ origin: allowedOrigins }));
 app.use(compression()); // gzip JSON — product lists shrink ~5-10x
 
 // ── Middleware ────────────────────────────────────────────────────────────────
-app.use(express.json());
+// rawBody is kept so Paystack's webhook signature can be checked
+app.use(express.json({ verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
 app.use('/images', express.static(path.join(__dirname, '../public/images')));
 
@@ -137,6 +139,7 @@ mongoose.connect(process.env.MONGO_URI)
   .then(async () => {
     console.log('✅ MongoDB connected');
     await seedDefaultCategories().catch(err => console.error('⚠️ Category seed failed:', err.message));
+    startUnpaidOrderChecks();
     app.listen(PORT, () => console.log(`🚀 Server running on http://localhost:${PORT}`));
   })
   .catch(err => {

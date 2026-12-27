@@ -7,6 +7,7 @@ import { getSizes } from '../lib/sizes.js';
 import { requireAdmin } from '../middleware/adminAuth.js';
 import { requireOwnUid } from '../middleware/verifyFirebaseToken.js';
 import { reserveStock, giveBackStock, reserveFromItems } from '../utils/stockLimits.js';
+import { notifyStore } from '../utils/orderEmail.js';
 
 const router = express.Router();
 
@@ -175,8 +176,10 @@ router.put('/:id', requireAdmin, async (req, res) => {
       await giveBackStock(reserveFromItems(order.items));
       order.stockHeld = false;
     }
+    const newlyConfirmed = status === 'completed' && order.status !== 'completed';
     order.status = status;
     await order.save();
+    if (newlyConfirmed) notifyStore(order); // email the store (sent once per order)
     res.json({ success: true, order });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
