@@ -6,6 +6,7 @@ const activitySchema = new mongoose.Schema({
   email: { type: String },
   name:  { type: String },
   date:  { type: String, required: true },  // YYYY-MM-DD
+  userAgent: { type: String },              // browser and device, to spot automated traffic
 }, { timestamps: true });
 
 activitySchema.index({ uid: 1, date: 1 }, { unique: true }); // one per user per day

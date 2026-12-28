@@ -79,15 +79,20 @@ app.use('/api/shipping', (req, res, next) => {
   requireAdmin(req, res, next);
 }, shippingRoutes);
 
+// Crawlers, automated browsers and monitors are not visitors. ((?<!cu) keeps Cubot phones.)
+const BOT_AGENT = /(?<!cu)bot|crawl|spider|slurp|headless|lighthouse|pagespeed|facebookexternalhit|uptime|monitor|curl|wget|python|axios|node-fetch|go-http/i;
+
 // PUBLIC — store calls this for every visitor (no auth needed)
 app.post('/api/analytics/track', async (req, res) => {
   try {
     const { uid, email, name } = req.body;
     if (!uid) return res.status(400).json({ success: false, message: 'uid required' });
+    const userAgent = (req.get('user-agent') || '').slice(0, 300);
+    if (!userAgent || BOT_AGENT.test(userAgent)) return res.json({ success: true, counted: false });
     const today = new Date().toISOString().slice(0, 10);
     await Activity.findOneAndUpdate(
       { uid, date: today },
-      { uid, email: email || '', name: name || (uid.startsWith('guest_') ? 'Guest' : ''), date: today },
+      { uid, email: email || '', name: name || (uid.startsWith('guest_') ? 'Guest' : ''), date: today, userAgent },
       { upsert: true, new: true }
     );
     res.json({ success: true });

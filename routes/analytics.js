@@ -67,7 +67,7 @@ router.get('/summary', async (req, res) => {
     const recentUsers = await Activity.find({ date: today })
       .sort({ createdAt: -1 })
       .limit(10)
-      .select('uid email name date createdAt');
+      .select('uid email name date createdAt userAgent');
 
     res.json({ success: true, totalUsers, todayActive, daily, newSignups, recentUsers });
   } catch (err) {
