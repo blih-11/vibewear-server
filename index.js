@@ -18,6 +18,7 @@ import paymentRoutes from './routes/payments.js';
 import fitRoutes from './routes/fits.js';
 import shippingRoutes from './routes/shipping.js';
 import lookRoutes from './routes/looks.js';
+import shopOrderRoutes from './routes/shopOrder.js';
 import { requireAdmin } from './middleware/adminAuth.js';
 import Activity from './models/Activity.js';
 import { startUnpaidOrderChecks } from './utils/unpaidOrders.js';
@@ -81,6 +82,12 @@ app.use('/api/shipping', (req, res, next) => {
 
 // Crawlers, automated browsers and monitors are not visitors. ((?<!cu) keeps Cubot phones.)
 const BOT_AGENT = /(?<!cu)bot|crawl|spider|slurp|headless|lighthouse|pagespeed|facebookexternalhit|uptime|monitor|curl|wget|python|axios|node-fetch|go-http/i;
+
+// Order of the "All products" page — public read, admin-only reshuffle
+app.use('/api/shop-order', (req, res, next) => {
+  if (req.method === 'GET') return next();
+  requireAdmin(req, res, next);
+}, shopOrderRoutes);
 
 // PUBLIC — store calls this for every visitor (no auth needed)
 app.post('/api/analytics/track', async (req, res) => {

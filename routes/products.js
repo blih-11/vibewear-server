@@ -167,7 +167,7 @@ router.patch('/:id/studio', async (req, res) => {
       set['studio.enabled'] = enabled;
     }
     if (template !== undefined) {
-      if (template !== null && !(typeof template === 'string' && /^[a-z0-9-]{1,30}$/.test(template))) {
+      if (template !== null && !(typeof template === 'string' && /^(?=.{1,80}$)[a-z0-9-]+(,[a-z0-9-]+)*$/.test(template)   /* one id, or several: 'jacket,tank' */)) {
         return res.status(400).json({ success: false, message: 'Invalid template id' });
       }
       set['studio.template'] = template;
