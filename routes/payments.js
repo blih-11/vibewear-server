@@ -8,6 +8,7 @@ const router = express.Router();
 // Why a Paystack transaction can't pay for this order, or null if it can.
 function problemWith(order, tx) {
   if (tx.status !== 'success') return `Payment was not successful (status: ${tx.status}).`;
+  if (order.shippingPending) return 'This order has no shipping price yet.';
   if (tx.currency !== 'GHS') return 'Unexpected payment currency.';
   const expected = Math.round(order.total * 100); // GHS → pesewas
   if (tx.amount !== expected) return `Payment amount does not match the order total (paid ${tx.amount}, expected ${expected} pesewas).`;

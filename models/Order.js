@@ -18,6 +18,7 @@ const orderSchema = new mongoose.Schema({
   items:         { type: [orderItemSchema], default: [] },
   subtotal:      { type: Number, required: true },
   shipping:      { type: Number, default: 0 },
+  shippingPending: { type: Boolean, default: false }, // no set price for this country: the store quotes it
   total:         { type: Number, required: true }, // GHS — the store's only currency
   customer: {
     firstName:   String,
@@ -36,6 +37,7 @@ const orderSchema = new mongoose.Schema({
   status:        { type: String, enum: ['pending', 'completed', 'cancelled'], default: 'pending' },
   stockHeld:     { type: Boolean, default: false }, // limited-quantity units were taken off the shelf when this order was confirmed
   notifiedAt:    { type: Date, default: null }, // when the store was emailed about this order
+  customerNotifiedAt: { type: Date, default: null }, // when the customer got their thank-you email
   unpaidAlertAt: { type: Date, default: null }, // when the store was told this order was not paid
 }, { timestamps: true });
 

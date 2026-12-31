@@ -1,6 +1,6 @@
 import Order from '../models/Order.js';
 import { reserveStock, reserveFromItems } from './stockLimits.js';
-import { notifyStore } from './orderEmail.js';
+import { notifyStore, notifyCustomer } from './orderEmail.js';
 
 // Marks a PAID order as confirmed. Used by both the store's check and Paystack's webhook,
 // which can arrive at the same moment, so only one of them can win the first step.
@@ -27,5 +27,6 @@ export async function confirmPaidOrder(orderId, { reference, transactionId }) {
   }
   console.log(`✅ Order ${order.orderNumber} confirmed`);
   notifyStore(order, { shortage }); // not awaited: the customer shouldn't wait for email
+  notifyCustomer(order);
   return order;
 }

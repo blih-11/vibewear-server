@@ -3,11 +3,12 @@ import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import ShippingSettings from '../models/ShippingSettings.js';
 import { defaultSettings } from './shipping.js';
+import { findCountry, zonePrice } from '../lib/countries.js';
 import { getSizes } from '../lib/sizes.js';
 import { requireAdmin } from '../middleware/adminAuth.js';
 import { requireOwnUid } from '../middleware/verifyFirebaseToken.js';
 import { reserveStock, giveBackStock, reserveFromItems } from '../utils/stockLimits.js';
-import { notifyStore } from '../utils/orderEmail.js';
+import { notifyStore, notifyCustomer, notifyQuote } from '../utils/orderEmail.js';
 
 const router = express.Router();
 
@@ -31,7 +32,7 @@ const DEFAULT_ITEM_WEIGHT_KG = 0.3;
 // someone pay a fraction of the real cart value — the Paystack verify step
 // only checks the paid amount against this order's stored total, so if the
 // total itself were forged, a forged payment would "match" it perfectly.
-async function priceOrderItems(rawItems, chosenMaxKg) {
+async function priceOrderItems(rawItems, chosenMaxKg, country, channel) {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new Error('Your cart is empty.');
   }
@@ -93,22 +94,37 @@ async function priceOrderItems(rawItems, chosenMaxKg) {
   const picked = tiers.find(t => t.maxKg === Number(chosenMaxKg));
   const tier = picked && picked.maxKg >= autoTier.maxKg ? picked : autoTier;
 
+  // The delivery country decides which price applies. Free shipping is for Ghana only.
   const threshold = Number(config.freeShippingThreshold) || 0;
-  const shipping = threshold > 0 && subtotal >= threshold
+  const fee = country.zone === 'gh' && threshold > 0 && subtotal >= threshold
     ? 0
-    : Math.round(Number(tier.price) * 100) / 100;
+    : zonePrice(tier, country.zone);
+  // No price for this country: it can't be paid online, but the customer can still get an
+  // Order ID, and the store adds the shipping price before confirming it.
+  const shippingPending = fee === null || !Number.isFinite(fee);
+  if (shippingPending && !['whatsapp', 'instagram'].includes(channel)) {
+    throw new Error(`Online payment isn't available for ${country.name} yet. Please get an Order ID instead and we'll contact you.`);
+  }
+  const shipping = shippingPending ? 0 : Math.round(fee * 100) / 100;
 
-  return { items, subtotal, shipping, total: subtotal + shipping };
+  return { items, subtotal, shipping, total: subtotal + shipping, shippingPending };
 }
 
 // ── POST /api/orders — create a new order (public) ─────────────────────────────
 router.post('/', async (req, res) => {
   try {
-    const { items, subtotal, shipping, total } = await priceOrderItems(req.body.items, req.body.shippingMaxKg);
+    // The server matches the country itself and saves its own spelling of it, so the
+    // price charged always belongs to the country written on the order.
+    const sent = req.body.customer || {};
+    const country = findCountry(req.body.countryCode || sent.country || 'GH')
+      || { name: String(sent.country).slice(0, 60), zone: 'world' };
+    const { items, subtotal, shipping, total, shippingPending } =
+      await priceOrderItems(req.body.items, req.body.shippingMaxKg, country, req.body.channel);
 
     // Only these fields are accepted from the browser. Never spread req.body here:
     // that would let a shopper set status, txRef or transactionId themselves.
-    const { uid, email, channel, customer } = req.body;
+    const { uid, email, channel } = req.body;
+    const customer = { ...sent, country: country.name };
 
     let orderNumber = generateOrderNumber();
     let order;
@@ -117,7 +133,7 @@ router.post('/', async (req, res) => {
       try {
         order = await new Order({
           uid, email, channel, customer,
-          items, subtotal, shipping, total, // server-computed (all in GHS)
+          items, subtotal, shipping, total, shippingPending, // server-computed (all in GHS)
           orderNumber,
           status: 'pending', // only payment verification or an admin can change this
         }).save();
@@ -127,6 +143,7 @@ router.post('/', async (req, res) => {
         throw err;
       }
     }
+    if (order.shippingPending) notifyQuote(order); // the store has to contact this customer
     res.status(201).json({ success: true, order });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
@@ -159,12 +176,31 @@ router.get('/recent', requireAdmin, async (req, res) => {
 // ── PUT /api/orders/:id — admin updates order status (confirm/cancel/reopen) ───
 router.put('/:id', requireAdmin, async (req, res) => {
   try {
-    const { status } = req.body;
+    const { status, shipping } = req.body;
+
+    // Admin entering the shipping price for an order that was waiting for one.
+    if (shipping !== undefined) {
+      const fee = shipping === '' || shipping === null ? NaN : Number(shipping);
+      if (!Number.isFinite(fee) || fee < 0) return res.status(400).json({ success: false, message: 'Enter the shipping price (0 or more).' });
+      const order = await Order.findById(req.params.id);
+      if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+      if (order.status === 'completed') return res.status(409).json({ success: false, message: 'This order is already confirmed.' });
+      order.shipping = Math.round(fee * 100) / 100;
+      order.total = Math.round((order.subtotal + order.shipping) * 100) / 100;
+      order.shippingPending = false;
+      await order.save();
+      return res.json({ success: true, order });
+    }
+
     if (!['pending', 'completed', 'cancelled'].includes(status)) {
       return res.status(400).json({ success: false, message: 'Invalid status' });
     }
     const order = await Order.findById(req.params.id);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    if (status === 'completed' && order.shippingPending) {
+      return res.status(409).json({ success: false, message: 'Enter the shipping price before confirming this order.' });
+    }
 
     // Limited quantity: units come off the shelf only when the order is CONFIRMED (completed).
     // Moving a confirmed order back to pending or cancelled puts them back.
@@ -179,7 +215,10 @@ router.put('/:id', requireAdmin, async (req, res) => {
     const newlyConfirmed = status === 'completed' && order.status !== 'completed';
     order.status = status;
     await order.save();
-    if (newlyConfirmed) notifyStore(order); // email the store (sent once per order)
+    if (newlyConfirmed) { // email the store and the customer (each sent once per order)
+      notifyStore(order);
+      notifyCustomer(order);
+    }
     res.json({ success: true, order });
   } catch (err) {
     res.status(400).json({ success: false, message: err.message });
